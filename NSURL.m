@@ -1279,8 +1279,8 @@ static CFDictionaryValueCallBacks nullSafeCallbacks = {
 
 static inline CFMutableDictionaryRef CFURLResourceInfo(CFURLRef url)
 {
-    CFMutableDictionaryRef resourceInfo = __CFURLResourceInfoPtr(url);
     pthread_mutex_lock(&resInfoLock);
+    CFMutableDictionaryRef resourceInfo = __CFURLResourceInfoPtr(url);
 
     if (resourceInfo == NULL)
     {
@@ -1314,6 +1314,30 @@ static inline void CFURLResourceInfoRelease(CFMutableDictionaryRef info)
     pthread_mutex_lock(&resInfoLock);
     CFRelease(info);
     pthread_mutex_unlock(&resInfoLock);
+}
+
+void CFURLClearResourcePropertyCacheForKey(CFURLRef url, CFStringRef key)
+{
+    if (url == NULL || key == NULL)
+        return;
+
+    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+    pthread_mutex_lock(&resInfoLock);
+    CFDictionaryRemoveValue(resourceInfo, key);
+    pthread_mutex_unlock(&resInfoLock);
+    CFURLResourceInfoRelease(resourceInfo);
+}
+
+void CFURLClearResourcePropertyCache(CFURLRef url)
+{
+    if (url == NULL)
+        return;
+
+    CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
+    pthread_mutex_lock(&resInfoLock);
+    CFDictionaryRemoveAllValues(resourceInfo);
+    pthread_mutex_unlock(&resInfoLock);
+    CFURLResourceInfoRelease(resourceInfo);
 }
 
 // Temporary resource values belong to the URL object and are consulted only for keys that the
@@ -1452,7 +1476,12 @@ Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *pro
     // The caller owns the value (the Copy rule). The URL's resource cache holds its own reference.
     if (value != NULL && propertyValueTypeRefPtr == NULL)
     {
-        CFRelease(value);
+        // CFURLCopyResourcePropertyForKey follows the Create Rule.  `value`
+        // is already owned here (newly created or explicitly retained), so
+        // transfer that reference to the caller.  The resource-info cache has
+        // taken its own reference in CFDictionarySetValue.
+        if (propertyValueTypeRefPtr == NULL)
+            CFRelease(value);
     }
 
     // A key that has no value and no error (not set, or not applicable to the item) is a
@@ -1807,6 +1836,24 @@ CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef fil
 {
 #warning TODO: FIXME
     return NULL;
+}
+
+CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocator, CFDataRef aliasRecordData)
+{
+    if (aliasRecordData == NULL)
+        return NULL;
+
+    return CFDataCreateCopy(allocator, aliasRecordData);
+}
+
+Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url)
+{
+    return url != NULL;
+}
+
+void CFURLStopAccessingSecurityScopedResource(CFURLRef url)
+{
+    (void)url;
 }
 
 Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CFURLBookmarkFileCreationOptions options, CFErrorRef *errorRef)

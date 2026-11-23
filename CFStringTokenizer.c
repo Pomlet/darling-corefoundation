@@ -201,9 +201,47 @@ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringR
 }
 
 CFStringRef CFStringTokenizerCopyBestStringLanguage(CFStringRef string, CFRange range) {
-	(void)string;
-	(void)range;
-	return NULL;
+    if (!string)
+        return NULL;
+
+    CFIndex length = CFStringGetLength(string);
+    if (range.location < 0 || range.location > length)
+        return NULL;
+    if (range.length < 0 || range.location + range.length > length)
+        range.length = length - range.location;
+
+    CFIndex han = 0, kana = 0, hangul = 0, cyrillic = 0, arabic = 0;
+    CFIndex hebrew = 0, devanagari = 0, thai = 0, greek = 0, latin = 0;
+    for (CFIndex index = range.location; index < range.location + range.length; ++index) {
+        UniChar character = CFStringGetCharacterAtIndex(string, index);
+        if ((character >= 0x4e00 && character <= 0x9fff) ||
+            (character >= 0x3400 && character <= 0x4dbf)) han++;
+        else if ((character >= 0x3040 && character <= 0x30ff) ||
+                 (character >= 0x31f0 && character <= 0x31ff)) kana++;
+        else if (character >= 0xac00 && character <= 0xd7af) hangul++;
+        else if (character >= 0x0400 && character <= 0x052f) cyrillic++;
+        else if ((character >= 0x0600 && character <= 0x06ff) ||
+                 (character >= 0x0750 && character <= 0x077f)) arabic++;
+        else if (character >= 0x0590 && character <= 0x05ff) hebrew++;
+        else if (character >= 0x0900 && character <= 0x097f) devanagari++;
+        else if (character >= 0x0e00 && character <= 0x0e7f) thai++;
+        else if (character >= 0x0370 && character <= 0x03ff) greek++;
+        else if ((character >= 'A' && character <= 'Z') ||
+                 (character >= 'a' && character <= 'z') ||
+                 (character >= 0x00c0 && character <= 0x024f)) latin++;
+    }
+
+    CFStringRef language = CFSTR("en");
+    if (kana > 0) language = CFSTR("ja");
+    else if (hangul > 0) language = CFSTR("ko");
+    else if (han > 0) language = CFSTR("zh");
+    else if (cyrillic > latin) language = CFSTR("ru");
+    else if (arabic > latin) language = CFSTR("ar");
+    else if (hebrew > latin) language = CFSTR("he");
+    else if (devanagari > latin) language = CFSTR("hi");
+    else if (thai > latin) language = CFSTR("th");
+    else if (greek > latin) language = CFSTR("el");
+    return CFRetain(language);
 }
 
 void CFStringTokenizerSetString(CFStringTokenizerRef tokenizer, CFStringRef string, CFRange range) {
@@ -274,9 +312,13 @@ CFTypeRef CFStringTokenizerCopyCurrentTokenAttribute(CFStringTokenizerRef tokeni
     return NULL;
 }
 
-/*
-This requires linguistic databases for compound words.
 CFIndex CFStringTokenizerGetCurrentSubTokens(CFStringTokenizerRef tokenizer, CFRange *ranges, CFIndex maxRangeLength, CFMutableArrayRef derivedSubTokens) {
-
+    (void)ranges;
+    (void)maxRangeLength;
+    (void)derivedSubTokens;
+    if (!tokenizer)
+        return 0;
+    /* ICU's break iterator does not expose Apple's linguistic compound-word
+       database. A token without the HasSubTokens flag correctly has none. */
+    return 0;
 }
-*/

@@ -787,6 +787,20 @@ CFArrayRef CFLocaleCopyPreferredLanguages(void) {
     }
     if (languagesArray)	CFRelease(languagesArray);
 #endif
+    if (CFArrayGetCount(newArray) == 0) {
+        CFLocaleRef locale = CFLocaleCopyCurrent();
+        CFStringRef identifier = locale ? CFLocaleGetIdentifier(locale) : NULL;
+        CFStringRef language = identifier ?
+            CFLocaleCreateCanonicalLanguageIdentifierFromString(kCFAllocatorSystemDefault, identifier) : NULL;
+        if (language) {
+            CFArrayAppendValue(newArray, language);
+            CFRelease(language);
+        }
+        if (locale) CFRelease(locale);
+    }
+    if (CFArrayGetCount(newArray) == 0) {
+        CFArrayAppendValue(newArray, CFSTR("en"));
+    }
     return newArray;
 }
 
@@ -1397,4 +1411,3 @@ static bool __CFLocaleNoName(const char *locale, const char *value, CFStringRef 
 }
 
 #undef kMaxICUNameSize
-

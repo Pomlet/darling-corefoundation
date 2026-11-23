@@ -140,10 +140,13 @@ CF_PRIVATE CFIndex __CFActiveProcessorCount();
 #define __builtin_unreachable() do { } while (0)
 #endif
 
+extern int backtrace(void **buffer, int size);
+extern void backtrace_symbols_fd(void *const *buffer, int size, int fd);
+
 
 #if defined(__GNUC__)
     #if defined(__i386__) || defined(__x86_64__)
-        #define HALT do {asm __volatile__("int3"); kill(getpid(), 9); __builtin_unreachable(); } while (0)
+        #define HALT do {void *frames[64]; int frameCount = backtrace(frames, 64); fprintf(stderr, "CoreFoundation HALT at %s:%d\n", __FILE__, __LINE__); backtrace_symbols_fd(frames, frameCount, 2); asm __volatile__("int3"); kill(getpid(), 9); __builtin_unreachable(); } while (0)
     #else
         #define HALT do {__builtin_debugtrap(); kill(getpid(), 9); __builtin_unreachable(); } while (0)
     #endif
@@ -854,4 +857,3 @@ CF_PRIVATE CFTypeRef _CFErrorCopyValueFromProvider(CFErrorRef err, CFStringRef k
 CF_EXTERN_C_END
 
 #endif /* ! __COREFOUNDATION_CFINTERNAL__ */
-

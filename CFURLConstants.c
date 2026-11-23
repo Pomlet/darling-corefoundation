@@ -1,5 +1,10 @@
 #include <CoreFoundation/CFString.h>
 
+const CFStringRef NSURLFileProtectionNone = CFSTR("NSURLFileProtectionNone");
+const CFStringRef NSURLFileProtectionComplete = CFSTR("NSURLFileProtectionComplete");
+const CFStringRef NSURLFileProtectionCompleteUnlessOpen = CFSTR("NSURLFileProtectionCompleteUnlessOpen");
+const CFStringRef NSURLFileProtectionCompleteUntilFirstUserAuthentication = CFSTR("NSURLFileProtectionCompleteUntilFirstUserAuthentication");
+
 const CFStringRef kCFURLNameKey = CFSTR("NSURLNameKey");
 const CFStringRef kCFURLLocalizedNameKey = CFSTR("NSURLLocalizedNameKey");
 const CFStringRef kCFURLIsRegularFileKey = CFSTR("NSURLIsRegularFileKey");
@@ -88,6 +93,7 @@ const CFStringRef kCFURLVolumeURLForRemountingKey = CFSTR("NSURLVolumeURLForRemo
 const CFStringRef kCFURLVolumeUUIDStringKey = CFSTR("NSURLVolumeUUIDStringKey");
 const CFStringRef kCFURLVolumeNameKey = CFSTR("NSURLVolumeNameKey");
 const CFStringRef kCFURLVolumeLocalizedNameKey = CFSTR("NSURLVolumeLocalizedNameKey");
+const CFStringRef kCFURLVolumeIsEncryptedKey = CFSTR("NSURLVolumeIsEncryptedKey");
 const CFStringRef kCFURLIsUbiquitousItemKey = CFSTR("NSURLIsUbiquitousItemKey");
 const CFStringRef kCFURLUbiquitousItemHasUnresolvedConflictsKey = CFSTR("NSURLUbiquitousItemHasUnresolvedConflictsKey");
 const CFStringRef kCFURLUbiquitousItemIsDownloadedKey = CFSTR("NSURLUbiquitousItemIsDownloadedKey");

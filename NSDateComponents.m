@@ -468,4 +468,65 @@ typedef struct {
     return nil;
 }
 
+- (BOOL)isValidDate
+{
+    return [self isValidDateInCalendar:[self calendar]];
+}
+
+- (BOOL)isValidDateInCalendar:(NSCalendar *)calendar
+{
+    if (calendar == nil)
+        return NO;
+
+    NSDateComponentParts *parts = (NSDateComponentParts *)object_getIndexedIvars(self);
+    if ((parts->unitFlags & NSCalendarUnitNanosecond) != 0 &&
+        (parts->nanosecond < 0 || parts->nanosecond >= 1000000000))
+        return NO;
+
+    NSCalendar *effectiveCalendar = [calendar copy];
+    if (parts->timeZone != nil)
+        [effectiveCalendar setTimeZone:parts->timeZone];
+
+    NSDate *date = [effectiveCalendar dateFromComponents:self];
+    if (date == nil) {
+        [effectiveCalendar release];
+        return NO;
+    }
+
+    NSDateComponents *roundTrip = [effectiveCalendar
+        components:parts->unitFlags fromDate:date];
+    BOOL valid =
+        (!(parts->unitFlags & NSCalendarUnitEra) ||
+            [roundTrip era] == parts->era) &&
+        (!(parts->unitFlags & NSCalendarUnitYear) ||
+            [roundTrip year] == parts->year) &&
+        (!(parts->unitFlags & NSCalendarUnitMonth) ||
+            [roundTrip month] == parts->month) &&
+        (!(parts->unitFlags & NSCalendarUnitDay) ||
+            [roundTrip day] == parts->dayOfMonth) &&
+        (!(parts->unitFlags & NSCalendarUnitHour) ||
+            [roundTrip hour] == parts->hourOfDay) &&
+        (!(parts->unitFlags & NSCalendarUnitMinute) ||
+            [roundTrip minute] == parts->minute) &&
+        (!(parts->unitFlags & NSCalendarUnitSecond) ||
+            [roundTrip second] == parts->second) &&
+        (!(parts->unitFlags & NSCalendarUnitNanosecond) ||
+            [roundTrip nanosecond] == parts->nanosecond) &&
+        (!(parts->unitFlags & NSCalendarUnitWeekOfYear) ||
+            [roundTrip weekOfYear] == parts->weekOfYear) &&
+        (!(parts->unitFlags & NSCalendarUnitWeekOfMonth) ||
+            [roundTrip weekOfMonth] == parts->weekOfMonth) &&
+        (!(parts->unitFlags & NSCalendarUnitYearForWeekOfYear) ||
+            [roundTrip yearForWeekOfYear] == parts->yearWeekOfYear) &&
+        (!(parts->unitFlags & NSCalendarUnitWeekday) ||
+            [roundTrip weekday] == parts->weekday) &&
+        (!(parts->unitFlags & NSCalendarUnitWeekdayOrdinal) ||
+            [roundTrip weekdayOrdinal] == parts->weekdayOrdinal) &&
+        (!(parts->unitFlags & NSCalendarUnitQuarter) ||
+            [roundTrip quarter] == parts->quarter);
+
+    [effectiveCalendar release];
+    return valid;
+}
+
 @end

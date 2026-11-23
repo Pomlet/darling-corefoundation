@@ -8,6 +8,7 @@
 #import <objc/runtime.h>
 #import <Foundation/NSTimeZone.h>
 #import <Foundation/NSLocale.h>
+#import <CoreFoundation/CFDateFormatter.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
@@ -38,6 +39,18 @@ const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"islamic-umal
 const NSCalendarIdentifier NSCalendarIdentifierJapanese = @"japanese";
 const NSCalendarIdentifier NSCalendarIdentifierPersian = @"persian";
 const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
+
+static id __NSCalendarCopyDateFormatterProperty(NSCalendar *calendar, CFDateFormatterKey property)
+{
+    CFLocaleRef locale = CFCalendarCopyLocale((CFCalendarRef)calendar);
+    CFDateFormatterRef formatter = CFDateFormatterCreate(kCFAllocatorDefault, locale, kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
+    if (locale) CFRelease(locale);
+    if (!formatter) return nil;
+    CFDateFormatterSetProperty(formatter, kCFDateFormatterCalendar, calendar);
+    id value = [(id)CFDateFormatterCopyProperty(formatter, property) autorelease];
+    CFRelease(formatter);
+    return value;
+}
 
 
 @implementation NSCalendar
@@ -79,6 +92,32 @@ const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
 {
     return NO;
 }
+
+#define CALENDAR_SYMBOL_GETTER(type, method, property) \
+    - (type *)method { return __NSCalendarCopyDateFormatterProperty(self, property); }
+
+CALENDAR_SYMBOL_GETTER(NSString, AMSymbol, kCFDateFormatterAMSymbol)
+CALENDAR_SYMBOL_GETTER(NSString, PMSymbol, kCFDateFormatterPMSymbol)
+CALENDAR_SYMBOL_GETTER(NSArray, eraSymbols, kCFDateFormatterEraSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, longEraSymbols, kCFDateFormatterLongEraSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, monthSymbols, kCFDateFormatterMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortMonthSymbols, kCFDateFormatterShortMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, veryShortMonthSymbols, kCFDateFormatterVeryShortMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, standaloneMonthSymbols, kCFDateFormatterStandaloneMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortStandaloneMonthSymbols, kCFDateFormatterShortStandaloneMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, veryShortStandaloneMonthSymbols, kCFDateFormatterVeryShortStandaloneMonthSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, weekdaySymbols, kCFDateFormatterWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortWeekdaySymbols, kCFDateFormatterShortWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, veryShortWeekdaySymbols, kCFDateFormatterVeryShortWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, standaloneWeekdaySymbols, kCFDateFormatterStandaloneWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortStandaloneWeekdaySymbols, kCFDateFormatterShortStandaloneWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, veryShortStandaloneWeekdaySymbols, kCFDateFormatterVeryShortStandaloneWeekdaySymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, quarterSymbols, kCFDateFormatterQuarterSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortQuarterSymbols, kCFDateFormatterShortQuarterSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, standaloneQuarterSymbols, kCFDateFormatterStandaloneQuarterSymbols)
+CALENDAR_SYMBOL_GETTER(NSArray, shortStandaloneQuarterSymbols, kCFDateFormatterShortStandaloneQuarterSymbols)
+
+#undef CALENDAR_SYMBOL_GETTER
 
 @end
 
@@ -709,4 +748,3 @@ US Locale Fiscal Quarters:
 }
 
 @end
-

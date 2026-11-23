@@ -135,6 +135,7 @@ set(cf_sources
 	${cf_urlcomponents_sources}
 	# CFStubs.m
 	NSArray.m
+	NSPort.m
 	NSAttributedString.m
 	NSBlock.m
 	NSCache.m
