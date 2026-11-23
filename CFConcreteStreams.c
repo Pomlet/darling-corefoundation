@@ -606,11 +606,12 @@ static CFIndex dataRead(CFReadStreamRef stream, UInt8 *buffer, CFIndex bufferLen
 static const UInt8 *dataGetBuffer(CFReadStreamRef stream, CFIndex maxBytesToRead, CFIndex *numBytesRead, CFStreamError *error, Boolean *atEOF, void *info) {
     _CFReadDataStreamContext *dataCtxt = (_CFReadDataStreamContext *)info;
     const UInt8 *bytes = CFDataGetBytePtr(dataCtxt->data);
-    if (dataCtxt->loc - bytes > maxBytesToRead) {
+    CFIndex remaining = CFDataGetLength(dataCtxt->data) - (dataCtxt->loc - bytes);
+    if (maxBytesToRead > 0 && remaining > maxBytesToRead) {
         *numBytesRead = maxBytesToRead;
         *atEOF = FALSE;
     } else {
-        *numBytesRead = dataCtxt->loc - bytes;
+        *numBytesRead = remaining;
         *atEOF = TRUE;
     }
     error->error = 0;
@@ -833,6 +834,41 @@ CFWriteStreamRef _CFWriteStreamCreateFromFileDescriptor(CFAllocatorRef alloc, in
     return (CFWriteStreamRef)_CFStreamCreateWithConstantCallbacks(alloc, &fileContext, (struct _CFStreamCallBacks *)(&fileCallBacks), FALSE);
 }
 
+CF_EXPORT void CFStreamCreateBoundPair(CFAllocatorRef alloc, CFReadStreamRef *readStream,
+                                       CFWriteStreamRef *writeStream, CFIndex transferBufferSize) {
+    int descriptors[2];
+    CFReadStreamRef reader;
+    CFWriteStreamRef writer;
+
+    if (readStream) *readStream = NULL;
+    if (writeStream) *writeStream = NULL;
+    if (!readStream || !writeStream || pipe(descriptors) != 0) return;
+
+#ifdef F_SETPIPE_SZ
+    if (transferBufferSize > 0) {
+        (void)fcntl(descriptors[1], F_SETPIPE_SZ, transferBufferSize);
+    }
+#else
+    (void)transferBufferSize;
+#endif
+
+    reader = _CFReadStreamCreateFromFileDescriptor(alloc, descriptors[0]);
+    if (!reader) {
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return;
+    }
+    writer = _CFWriteStreamCreateFromFileDescriptor(alloc, descriptors[1]);
+    if (!writer) {
+        CFRelease(reader);
+        close(descriptors[1]);
+        return;
+    }
+
+    *readStream = reader;
+    *writeStream = writer;
+}
+
 
 
 static const struct _CFStreamCallBacksV1 readDataCallBacks = {1, readDataCreate, readDataFinalize, readDataCopyDescription, readDataOpen, NULL, dataRead, dataGetBuffer, dataCanRead, NULL, NULL, NULL, NULL, NULL, NULL, readDataSchedule, NULL};
@@ -880,4 +916,3 @@ CF_EXPORT CFWriteStreamRef CFWriteStreamCreateWithAllocatedBuffers(CFAllocatorRe
 }
 
 #undef BUF_SIZE
-

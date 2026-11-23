@@ -12,6 +12,7 @@
 #include "CFArray.h"
 #include "CFDistributedNotificationInternal.h"
 #include <libkern/OSAtomic.h>
+#include <stdio.h>
 
 struct __CFNotificationCenter {
     CFRuntimeBase _base;

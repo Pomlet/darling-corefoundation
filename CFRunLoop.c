@@ -2208,6 +2208,19 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFTimeInter
 
 #define TIMEOUT_INFINITY (~(mach_msg_timeout_t)0)
 
+#ifdef DARLING
+static mach_msg_timeout_t __CFRunLoopMachTimeout(uint64_t deadline, Boolean poll) {
+    if (poll) return 0;
+    if (deadline == UINT64_MAX) return TIMEOUT_INFINITY;
+
+    uint64_t now = mach_absolute_time();
+    if (deadline <= now) return 0;
+
+    double milliseconds = ceil(__CFTSRToTimeInterval(deadline - now) * 1000.0);
+    return milliseconds >= TIMEOUT_INFINITY ? TIMEOUT_INFINITY - 1 : (mach_msg_timeout_t)milliseconds;
+}
+#endif
+
 static Boolean __CFRunLoopServiceMachPort(mach_port_name_t port, mach_msg_header_t **buffer, size_t buffer_size, mach_port_t *livePort, mach_msg_timeout_t timeout, voucher_mach_msg_state_t *voucherState, voucher_t *voucherCopy) {
     Boolean originalBuffer = true;
     kern_return_t ret = KERN_SUCCESS;
@@ -2446,7 +2459,12 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFTimeInter
         // want these ports to get serviced.
 
         __CFPortSetInsert(dispatchPort, waitSet);
-        
+
+#ifdef DARLING
+        // Bound receive independently of the dispatch and Mach timer wakeups.
+        uint64_t waitDeadline = MIN(timeout_context->termTSR, rlm->_timerSoftDeadline);
+#endif
+
 	__CFRunLoopModeUnlock(rlm);
 	__CFRunLoopUnlock(rl);
 
@@ -2462,7 +2480,13 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFTimeInter
             }
             msg = (mach_msg_header_t *)msg_buffer;
             
-            __CFRunLoopServiceMachPort(waitSet, &msg, sizeof(msg_buffer), &livePort, poll ? 0 : TIMEOUT_INFINITY, &voucherState, &voucherCopy);
+            __CFRunLoopServiceMachPort(waitSet, &msg, sizeof(msg_buffer), &livePort,
+#ifdef DARLING
+                    __CFRunLoopMachTimeout(waitDeadline, poll),
+#else
+                    poll ? 0 : TIMEOUT_INFINITY,
+#endif
+                    &voucherState, &voucherCopy);
             
             if (modeQueuePort != MACH_PORT_NULL && livePort == modeQueuePort) {
                 // Drain the internal queue. If one of the callout blocks sets the timerFired flag, break out and service the timer.
@@ -2486,7 +2510,13 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFTimeInter
             memset(msg_buffer, 0, sizeof(msg_buffer));
         }
         msg = (mach_msg_header_t *)msg_buffer;
-        __CFRunLoopServiceMachPort(waitSet, &msg, sizeof(msg_buffer), &livePort, poll ? 0 : TIMEOUT_INFINITY, &voucherState, &voucherCopy);
+        __CFRunLoopServiceMachPort(waitSet, &msg, sizeof(msg_buffer), &livePort,
+#ifdef DARLING
+                    __CFRunLoopMachTimeout(waitDeadline, poll),
+#else
+                    poll ? 0 : TIMEOUT_INFINITY,
+#endif
+                    &voucherState, &voucherCopy);
 #endif
         
         
@@ -2555,7 +2585,10 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLoopModeRef rlm, CFTimeInter
 #endif
         if (MACH_PORT_NULL == livePort) {
             CFRUNLOOP_WAKEUP_FOR_NOTHING();
-            // handle nothing
+#ifdef DARLING
+            // A bounded receive can reach a timer deadline without a port message.
+            __CFRunLoopDoTimers(rl, rlm, mach_absolute_time());
+#endif
         } else if (livePort == rl->_wakeUpPort) {
             CFRUNLOOP_WAKEUP_FOR_WAKEUP();
             // do nothing on Mac OS
