@@ -465,7 +465,17 @@ CF_PRIVATE
 
 - (void)removeObjectsInRange:(NSRange)range
 {
-    [self replaceObjectsInRange:range withObjects:NULL count:0];
+    NSUInteger count = [self count];
+    if (range.location > count || range.length > count - range.location)
+    {
+        [NSException raise:NSRangeException format:@"Range out of bounds of array"];
+        return;
+    }
+
+    for (NSUInteger idx = NSMaxRange(range); idx > range.location;)
+    {
+        [self removeObjectAtIndex:--idx];
+    }
 }
 
 - (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)other range:(NSRange)otherRange

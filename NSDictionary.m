@@ -12,6 +12,8 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSData.h>
+#import <Foundation/FoundationErrors.h>
 #include <Foundation/NSError.h>
 
 #import "CFInternal.h"
@@ -1036,17 +1038,20 @@ static NSString *_getDescription(id obj, id locale, int level)
 
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error
 {
-    // autoreleased: writeToURL:options:error: raises for a nil URL, which would skip a manual release
-    NSData *data = [(NSData *)_CFPropertyListCreateXMLData(kCFAllocatorDefault, (CFPropertyListRef)self, true) autorelease];
-    if (data == nil) {
-        // 3852 is NSPropertyListWriteInvalidError, which FoundationErrors.h does not declare yet
-        if (error != NULL) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3852 userInfo:nil];
+    NSData *data = (NSData *)CFPropertyListCreateData(kCFAllocatorDefault,
+        (CFPropertyListRef)self, kCFPropertyListXMLFormat_v1_0, 0, NULL);
+    if (data == nil)
+    {
+        if (error != NULL)
+        {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                code:NSPropertyListWriteInvalidError userInfo:nil];
         }
         return NO;
     }
-    // the data writer reports the real cause (permission, missing directory, ...)
+
     BOOL success = [data writeToURL:url options:NSDataWritingAtomic error:error];
+    [data release];
     return success;
 }
 

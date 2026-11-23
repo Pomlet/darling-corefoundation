@@ -24,6 +24,44 @@ CF_PRIVATE
 @interface __NSCFBoolean : __NSCFType
 @end
 
+// CFBoolean is an NSNumber in Objective-C, but it is not a CFNumber. Convert
+// boolean operands before entering the CFNumber comparison implementation.
+static CFComparisonResult compareNumbers(id lhs, id rhs)
+{
+    if (rhs == nil)
+        @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"nil argument" userInfo:nil];
+
+    id operands[2] = {lhs, rhs};
+    CFNumberRef converted[2] = {NULL, NULL};
+    CFComparisonResult result;
+    @try {
+        for (unsigned i = 0; i < 2; i++) {
+            if (operands[i] == (id)kCFBooleanFalse || operands[i] == (id)kCFBooleanTrue) {
+                int value = operands[i] == (id)kCFBooleanTrue;
+                converted[i] = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
+                if (converted[i] == NULL)
+                    @throw [NSException exceptionWithName:NSMallocException reason:@"Unable to allocate comparison number" userInfo:nil];
+                operands[i] = (id)converted[i];
+            }
+        }
+
+        if (!CF_IS_OBJC(CFNumberGetTypeID(), operands[0]) &&
+                !CF_IS_OBJC(CFNumberGetTypeID(), operands[1]) &&
+                [operands[0] doubleValue] == 0 && [operands[1] doubleValue] == 0) {
+            // NSNumber treats positive and negative zero as the same value.
+            result = kCFCompareEqualTo;
+        } else {
+            result = CFNumberCompare((CFNumberRef)operands[0], (CFNumberRef)operands[1], NULL);
+        }
+    } @finally {
+        for (unsigned i = 0; i < 2; i++) {
+            if (converted[i] != NULL)
+                CFRelease(converted[i]);
+        }
+    }
+    return result;
+}
+
 // Low 64 bits of a number stored with the 128-bit type (unsigned values above INT64_MAX are kept
 // that way). CFNumberGetValue() with a 64-bit type clamps such values to INT64_MAX instead.
 static BOOL getSInt128Low64(CFNumberRef number, uint64_t *out)
@@ -61,18 +99,12 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
 
 - (NSComparisonResult)compare:(id)other
 {
-    if (!other)
-    {
-        // NOTE : "If the value is nil, the behavior is undefined and may change in future versions of OS X."
-        @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"nil argument" userInfo:nil];
-        return NSOrderedSame;
-    }
-    return (NSComparisonResult)__NSCFNumberCompareWithNumberOrBoolean((CFNumberRef)self, (CFTypeRef)other);
+    return (NSComparisonResult)compareNumbers(self, other);
 }
 
 - (NSComparisonResult)_reverseCompare:(id)other
 {
-    CFComparisonResult result = __NSCFNumberCompareWithNumberOrBoolean((CFNumberRef)self, (CFTypeRef)other);
+    CFComparisonResult result = (CFComparisonResult)[self compare:other];
     switch (result) {
         case kCFCompareLessThan:
             return NSOrderedDescending;
@@ -400,21 +432,7 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
     }
     else
     {
-        double d = [other doubleValue];
-        double s = self == (id)kCFBooleanTrue ? 1.0 : 0.0;
-
-        if (s < d)
-        {
-            return NSOrderedAscending;
-        }
-        else if (s > d)
-        {
-            return NSOrderedDescending;
-        }
-        else
-        {
-            return NSOrderedSame;
-        }
+        return (NSComparisonResult)compareNumbers(self, other);
     }
 }
 
