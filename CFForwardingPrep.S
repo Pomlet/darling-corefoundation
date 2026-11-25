@@ -332,12 +332,8 @@ Lfail:
 
     .cfi_endproc
 
-// The x86-64 stret ABI passes the return buffer in rdi, followed by self and
-// _cmd in rsi and rdx.  It cannot share the normal forwarding entry above:
-// doing so makes the return buffer look like the receiver.  Build the normal
-// marg_list layout expected by ___forwarding___, while retaining the original
-// stret registers for a possible forwarding-target retry.
-.align 4, 0x90
+// Entered for messages whose result is returned through a hidden pointer: rdi holds the
+// pointer, rsi the receiver and rdx the selector.
 __CF_forwarding_prep_1:
     .cfi_startproc
     .cfi_personality 155, ___objc_personality_v0
@@ -347,54 +343,34 @@ __CF_forwarding_prep_1:
     movq %rsp, %rbp
     .cfi_def_cfa_register rbp
 
-    subq   $0xd0, %rsp
-    movq   %rsi, 0x00(%rsp) // self
-    movq   %rdx, 0x08(%rsp) // _cmd
-    movq   %rcx, 0x10(%rsp)
-    movq   %r8,  0x18(%rsp)
-    movq   %r9,  0x20(%rsp)
-    movapd %xmm0, 0x30(%rsp)
-    movapd %xmm1, 0x40(%rsp)
-    movapd %xmm2, 0x50(%rsp)
-    movapd %xmm3, 0x60(%rsp)
-    movapd %xmm4, 0x70(%rsp)
-    movapd %xmm5, 0x80(%rsp)
-    movapd %xmm6, 0x90(%rsp)
-    movapd %xmm7, 0xa0(%rsp)
-    movq   %rax, 0xb0(%rsp)
-    movq   %rdi, 0xc0(%rsp) // stret return buffer
+    subq   $0x110, %rsp
+    SAVE_ARG_BLOCK
 
-    movq   %rsp, %rdi
-    movq   0xc0(%rsp), %rsi
-    call   ____forwarding___
+    leaq   0x40(%rsp), %rdi
+    movq   %rsp, %rsi
+    movq   0x40(%rsp), %rdx  // the hidden result pointer
+    call   ____forwarding___ // call through
 
-    testq  %rax, %rax
-    jne    Lstret_fail
+    cmpq   $0, %rax
+    jne    LfailStret
+
+    // the result is already in the caller's memory; the hidden pointer comes back in rax
+    movq   0x40(%rsp), %rax
 
     movq   %rbp, %rsp
     pop    %rbp
     ret
 
-Lstret_fail:
-    movq   0xc0(%rsp), %rdi
+LfailStret:
+    // the forwarding target replaces the receiver in rsi
     movq   %rax, %rsi
-    movq   0x08(%rsp), %rdx
-    movq   0x10(%rsp), %rcx
-    movq   0x18(%rsp), %r8
-    movq   0x20(%rsp), %r9
-    movapd 0x30(%rsp), %xmm0
-    movapd 0x40(%rsp), %xmm1
-    movapd 0x50(%rsp), %xmm2
-    movapd 0x60(%rsp), %xmm3
-    movapd 0x70(%rsp), %xmm4
-    movapd 0x80(%rsp), %xmm5
-    movapd 0x90(%rsp), %xmm6
-    movapd 0xa0(%rsp), %xmm7
-    movq   0xb0(%rsp), %rax
+    RESTORE_ARG_BLOCK
+    movq   0x40(%rsp), %rdi
 
     movq   %rbp, %rsp
     pop    %rbp
-    jmp    _objc_msgSend_stret
+
+    jmp    _objc_msgSend_stret // restart message send
 
     .cfi_endproc
 
