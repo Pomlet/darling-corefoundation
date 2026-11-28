@@ -773,6 +773,75 @@ static CFTypeRef createVolumePropertyForKey(CFURLRef url, CFStringRef key)
     return NULL;
 }
 
+// the volume capability keys are always booleans on macOS, and callers read them with
+// CFBooleanGetValue without a NULL check. The answers describe the file system that holds the path; FAT-family
+// volumes lack links, inode numbers, sparse files and case-sensitive names. A path that doesn't exist is an error,
+// as on macOS, not a missing value.
+static Boolean isVolumeCapabilityKey(CFStringRef key)
+{
+    static const CFStringRef *const keys[] = {
+        &kCFURLVolumeSupportsPersistentIDsKey, &kCFURLVolumeSupportsSymbolicLinksKey,
+        &kCFURLVolumeSupportsHardLinksKey, &kCFURLVolumeSupportsJournalingKey, &kCFURLVolumeIsJournalingKey,
+        &kCFURLVolumeSupportsSparseFilesKey, &kCFURLVolumeSupportsZeroRunsKey,
+        &kCFURLVolumeSupportsCaseSensitiveNamesKey, &kCFURLVolumeSupportsCasePreservedNamesKey,
+        &kCFURLVolumeSupportsRootDirectoryDatesKey, &kCFURLVolumeSupportsVolumeSizesKey,
+        &kCFURLVolumeSupportsRenamingKey, &kCFURLVolumeSupportsAdvisoryFileLockingKey,
+        &kCFURLVolumeSupportsExtendedSecurityKey,
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+    {
+        if (CFEqual(key, *keys[i]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static CFBooleanRef createVolumeCapabilityForKey(CFURLRef url, CFStringRef key, CFErrorRef *error)
+{
+    UInt8 path[PATH_MAX] = { 0 };
+    struct statfs st;
+
+    if (!CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+    {
+        errno = EINVAL;
+        resourceReadError(error);
+        return NULL;
+    }
+    if (statfs((const char *)path, &st) != 0)
+    {
+        resourceReadError(error);
+        return NULL;
+    }
+
+    const char *type = st.f_fstypename;
+    Boolean fat = strcmp(type, "msdos") == 0 || strcmp(type, "vfat") == 0 || strcmp(type, "exfat") == 0
+        || strcmp(type, "fat") == 0;
+    Boolean journaled = (st.f_flags & MNT_JOURNALED) || strcmp(type, "ext3") == 0 || strcmp(type, "ext4") == 0
+        || strcmp(type, "xfs") == 0 || strcmp(type, "jfs") == 0;
+    Boolean value;
+
+    if (CFEqual(key, kCFURLVolumeSupportsJournalingKey) || CFEqual(key, kCFURLVolumeIsJournalingKey))
+    {
+        value = journaled;
+    }
+    else if (CFEqual(key, kCFURLVolumeSupportsZeroRunsKey) || CFEqual(key, kCFURLVolumeSupportsExtendedSecurityKey))
+    {
+        value = false;
+    }
+    else if (CFEqual(key, kCFURLVolumeSupportsCasePreservedNamesKey) || CFEqual(key, kCFURLVolumeSupportsVolumeSizesKey)
+        || CFEqual(key, kCFURLVolumeSupportsRenamingKey) || CFEqual(key, kCFURLVolumeSupportsAdvisoryFileLockingKey))
+    {
+        value = true;
+    }
+    else
+    {
+        value = !fat;
+    }
+    return value ? kCFBooleanTrue : kCFBooleanFalse;
+}
+
 static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErrorRef *error)
 {
     CFTypeRef value = NULL;
@@ -781,6 +850,10 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     if (isVolumeKey(key))
     {
         value = createVolumePropertyForKey(url, key);
+    }
+    else if (isVolumeCapabilityKey(key))
+    {
+        value = createVolumeCapabilityForKey(url, key, error);
     }
     else if (CFEqual(key, kCFURLNameKey))
     {
