@@ -455,6 +455,29 @@ static const CFRuntimeClass __CFPreferencesDomainClass = {
     __CFPreferencesDomainCopyDescription
 };
 
+extern void __CFGetUGIDs(uid_t *euid, gid_t *egid);
+
+// every lookup for the current user builds its cache key from the user name, and looking that up
+// reads the user database, so the name is kept for the effective user it was looked up for.
+static CFStringRef _CFPreferencesCopyCurrentUserName(void) {
+    static CFLock_t lock = CFLockInit;
+    static CFStringRef name = NULL;
+    static uid_t nameUID;
+    uid_t euid;
+    __CFGetUGIDs(&euid, NULL);
+
+    __CFLock(&lock);
+    if (name == NULL || nameUID != euid) {
+        if (name != NULL)
+            CFRelease(name);
+        name = CFCopyUserName();
+        nameUID = euid;
+    }
+    CFStringRef result = (CFStringRef)CFRetain(name);
+    __CFUnlock(&lock);
+    return result;
+}
+
 /* We spend a lot of time constructing these prefixes; we should cache.  REW, 7/19/99 */
 static CFStringRef  _CFPreferencesCachePrefixForUserHost(CFStringRef  userName, CFStringRef  hostName) {
     if (userName == kCFPreferencesAnyUser && hostName == kCFPreferencesAnyHost) {
@@ -462,7 +485,7 @@ static CFStringRef  _CFPreferencesCachePrefixForUserHost(CFStringRef  userName, 
     }
     CFMutableStringRef result = CFStringCreateMutable(__CFPreferencesAllocator(), 0);
     if (userName == kCFPreferencesCurrentUser) {
-        userName = CFCopyUserName();
+        userName = _CFPreferencesCopyCurrentUserName();
         CFStringAppend(result, userName);
         CFRelease(userName);
         CFStringAppend(result, CFSTR("/"));
