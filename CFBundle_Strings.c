@@ -174,10 +174,13 @@ CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bun
     
     if (!tableName || CFEqual(tableName, CFSTR(""))) tableName = _CFBundleDefaultStringTableName;
     
+    // Tables of a requested localization are cached too, under the table and localization names: apps that
+    // ask for each string in their localization would otherwise read and parse the table every time.
+    CFStringRef cacheKey = localizationName ? CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("%@\x1f%@"), tableName, localizationName) : (CFStringRef)CFRetain(tableName);
+
     __CFLock(&bundle->_lock);
-    // Only consult the cache when a specific localization has not been requested. We only cache results for the preferred language as determined by normal bundle lookup rules.
-    if (!localizationName && bundle->_stringTable) {
-        stringTable = (CFDictionaryRef)CFDictionaryGetValue(bundle->_stringTable, tableName);
+    if (bundle->_stringTable) {
+        stringTable = (CFDictionaryRef)CFDictionaryGetValue(bundle->_stringTable, cacheKey);
         if (stringTable) CFRetain(stringTable);
     }
     
@@ -187,13 +190,13 @@ CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bun
         
         stringTable = CFBundleCopyLocalizedStringTableForLocalization(bundle, tableName, localizationName);
         
-        if ((!CFStringHasSuffix(tableName, CFSTR(".nocache")) || !_CFExecutableLinkedOnOrAfter(CFSystemVersionLeopard)) && localizationName == NULL) {
+        if (!CFStringHasSuffix(tableName, CFSTR(".nocache")) || !_CFExecutableLinkedOnOrAfter(CFSystemVersionLeopard)) {
             // Take lock again, because this we will unlock after getting the value out of the table.
             __CFLock(&bundle->_lock);
             if (!bundle->_stringTable) bundle->_stringTable = CFDictionaryCreateMutable(CFGetAllocator(bundle), 0, &kCFCopyStringDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             
             // If another thread beat us to setting this tableName, then we'll just replace it here.
-            CFDictionarySetValue(bundle->_stringTable, tableName, stringTable);
+            CFDictionarySetValue(bundle->_stringTable, cacheKey, stringTable);
         } else {
             // Take lock again, because this we will unlock after getting the value out of the table.
             __CFLock(&bundle->_lock);
@@ -208,6 +211,7 @@ CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bun
     
     __CFUnlock(&bundle->_lock);
     CFRelease(stringTable);
+    CFRelease(cacheKey);
     
     if (!result) {
         if (!value) {
