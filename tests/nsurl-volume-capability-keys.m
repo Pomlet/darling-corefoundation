@@ -42,7 +42,7 @@ int main(int argc, char **argv)
         assert([locking boolValue]);
 
         // A path that doesn't exist is an error with no value, which callers check before reading the value.
-        NSURL *missing = [NSURL fileURLWithPath:@"/nonexistent-oriel-volume-test/file.db"];
+        NSURL *missing = [NSURL fileURLWithPath:@"/nonexistent-pomlet-volume-test/file.db"];
         CFBooleanRef absent = NULL;
         CFErrorRef error = NULL;
         assert(!CFURLCopyResourcePropertyForKey((CFURLRef)missing,
