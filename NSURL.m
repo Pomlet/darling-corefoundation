@@ -773,7 +773,7 @@ static CFTypeRef createVolumePropertyForKey(CFURLRef url, CFStringRef key)
     return NULL;
 }
 
-// the volume capability keys are always booleans on macOS, and callers read them with
+// The volume capability keys are always booleans on macOS, and callers read them with
 // CFBooleanGetValue without a NULL check. The answers describe the file system that holds the path; FAT-family
 // volumes lack links, inode numbers, sparse files and case-sensitive names. A path that doesn't exist is an error,
 // as on macOS, not a missing value.

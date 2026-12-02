@@ -1,4 +1,4 @@
-// every volume capability key is a boolean, never nil. Office reads
+// Every volume capability key is a boolean, never nil. Office reads
 // NSURLVolumeSupportsAdvisoryFileLockingKey with CFBooleanGetValue and crashed on the nil value.
 // Evidence: Word's startup crash (mso20 passes the value straight to CFBooleanGetValue).
 #import <Foundation/Foundation.h>

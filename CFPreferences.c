@@ -457,7 +457,7 @@ static const CFRuntimeClass __CFPreferencesDomainClass = {
 
 extern void __CFGetUGIDs(uid_t *euid, gid_t *egid);
 
-// every lookup for the current user builds its cache key from the user name, and looking that up
+// Every lookup for the current user builds its cache key from the user name, and looking that up
 // reads the user database, so the name is kept for the effective user it was looked up for.
 static CFStringRef _CFPreferencesCopyCurrentUserName(void) {
     static CFLock_t lock = CFLockInit;
