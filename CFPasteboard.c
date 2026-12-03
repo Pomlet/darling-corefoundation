@@ -41,6 +41,7 @@ struct __CFPasteboard {
 	CFStringRef name;
 	Boolean remote;     // the board lives in the service
 	Boolean bridged;    // a host bridge mirrors it
+	Boolean cached;     // the service tells this process about its changes, so what was read of it can be kept
 };
 
 // ---- the promise provider of this process, per board ----
@@ -73,6 +74,77 @@ static xpc_endpoint_t gEndpoint;         // set by tests: the service to use ins
 static void handlePush(xpc_object_t message);
 static Boolean nameIsBridged(CFStringRef name);
 
+// ---- what this process read of a remote board ----
+
+// Applications read the shape of a board (its change count, items and their flavors) whenever they validate a menu or
+// toolbar item, and every read is a round trip to the service. It is kept until the board changes: the service tells
+// the processes that opened the board about changes by others (CFPB_OP_PUSH_CHANGED), and this process forgets it
+// when it changes the board itself or the service restarts. A read that a change overtook is not kept.
+typedef struct {
+	uint64_t generation;            // advanced by every change
+	Boolean hasInfo;
+	CFIndex changeCount, items;
+	CFMutableDictionaryRef itemAt;  // index + 1 -> item
+	CFMutableDictionaryRef flavors; // item + 1 -> CFArray of flavors
+} BoardCache;
+
+static CFMutableDictionaryRef gCaches;   // name -> BoardCache * (gLock)
+
+// The board's cache (gLock held)
+static BoardCache *boardCache(CFStringRef name) {
+	if (gCaches == NULL) gCaches = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks, NULL);
+	BoardCache *cache = (BoardCache *)CFDictionaryGetValue(gCaches, name);
+	if (cache == NULL) {
+		cache = calloc(1, sizeof(BoardCache));
+		cache->itemAt = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, NULL, NULL);
+		cache->flavors = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+		CFDictionarySetValue(gCaches, name, cache);
+	}
+	return cache;
+}
+
+static void cacheForget(BoardCache *cache) {
+	cache->generation++;
+	cache->hasInfo = false;
+	CFDictionaryRemoveAllValues(cache->itemAt);
+	CFDictionaryRemoveAllValues(cache->flavors);
+}
+
+static void cacheChanged(CFStringRef name) {
+	pthread_mutex_lock(&gLock);
+	if (gCaches != NULL) {
+		BoardCache *cache = (BoardCache *)CFDictionaryGetValue(gCaches, name);
+		if (cache != NULL) cacheForget(cache);
+	}
+	pthread_mutex_unlock(&gLock);
+}
+
+static void cacheChangedAll(void) {
+	pthread_mutex_lock(&gLock);
+	CFIndex count = gCaches != NULL ? CFDictionaryGetCount(gCaches) : 0;
+	const void **caches = malloc((count ? count : 1) * sizeof(void *));
+	if (caches != NULL && count != 0) {
+		CFDictionaryGetKeysAndValues(gCaches, NULL, caches);
+		for (CFIndex i = 0; i < count; ++i) cacheForget((BoardCache *)caches[i]);
+	}
+	pthread_mutex_unlock(&gLock);
+	free(caches);
+}
+
+// The generation a read of the board starts at, to be passed to the store functions
+static uint64_t cacheGeneration(CFPasteboardRef pasteboard) {
+	pthread_mutex_lock(&gLock);
+	uint64_t generation = boardCache(pasteboard->name)->generation;
+	pthread_mutex_unlock(&gLock);
+	return generation;
+}
+
+// The board's cache when it holds what was read at the generation (gLock held), or NULL
+static BoardCache *cacheAt(CFPasteboardRef pasteboard, uint64_t generation) {
+	BoardCache *cache = boardCache(pasteboard->name);
+	return cache->generation == generation ? cache : NULL;
+}
+
 static void setupOnce(void *unused) {
 	gLocalStore = _CFPBStoreCreate(1);
 	gQueue = dispatch_queue_create("com.apple.pasteboard.client", DISPATCH_QUEUE_SERIAL);
@@ -96,6 +168,8 @@ static Boolean remoteAvailable(void) {
 		if (connection != NULL) {
 			xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
 				if (xpc_get_type(event) == XPC_TYPE_DICTIONARY) handlePush(event);
+				// changes made while the service was away, or by a new instance, were not pushed
+				else cacheChangedAll();
 			});
 			xpc_connection_resume(connection);
 			xpc_object_t hello = xpc_dictionary_create(NULL, NULL, 0);
@@ -137,6 +211,7 @@ static xpc_object_t transact(CFPasteboardRef pasteboard, xpc_object_t request) {
 		if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
 			// a restarted service answers a repeated request; one retry
 			if (reply == XPC_ERROR_CONNECTION_INTERRUPTED) {
+				cacheChangedAll();
 				xpc_release(reply);
 				reply = xpc_connection_send_message_with_reply_sync(gConnection, request);
 			}
@@ -241,6 +316,14 @@ static void handlePush(xpc_object_t message) {
 		}
 		return;
 	}
+	if (op == CFPB_OP_PUSH_CHANGED) {
+		// before the push returns, so a reply that follows it on the connection is not read from the cache
+		CFStringRef changed = CFStringCreateWithCString(kCFAllocatorSystemDefault, nameText, kCFStringEncodingUTF8);
+		if (changed != NULL) {
+			cacheChanged(changed);
+			CFRelease(changed);
+		}
+	}
 	xpc_retain(message);
 	dispatch_async(gProviderQueue, ^{
 		CFStringRef name = CFStringCreateWithCString(kCFAllocatorSystemDefault, nameText, kCFStringEncodingUTF8);
@@ -341,8 +424,8 @@ CFPasteboardRef CFPasteboardCreate(CFAllocatorRef allocator, CFStringRef name) {
 		CFRelease(pasteboard);
 		return NULL;
 	}
-	// a bridge hears about other processes' changes through the service
-	if (bridged && remote) perform(pasteboard, newRequest(CFPB_OP_SUBSCRIBE, name), NULL);
+	// the service tells about other processes' changes, which bridges pass on and the cache needs
+	if (remote) pasteboard->cached = perform(pasteboard, newRequest(CFPB_OP_SUBSCRIBE, name), NULL) == kCFPasteboardSuccess;
 	return pasteboard;
 }
 
@@ -368,6 +451,7 @@ CFPasteboardRef CFPasteboardCreateUnique(CFAllocatorRef allocator) {
 }
 
 void CFPasteboardReleaseGlobally(CFPasteboardRef pasteboard) {
+	cacheChanged(pasteboard->name);
 	generationEnded(pasteboard->name);
 	perform(pasteboard, newRequest(CFPB_OP_RELEASE, pasteboard->name), NULL);
 }
@@ -376,18 +460,50 @@ CFStringRef CFPasteboardCopyName(CFPasteboardRef pasteboard) {
 	return CFRetain(pasteboard->name);
 }
 
-CFIndex CFPasteboardGetChangeCount(CFPasteboardRef pasteboard) {
+// Reads the board's change count and number of items
+static CFPasteboardStatus getInfo(CFPasteboardRef pasteboard, CFIndex *changeCount, CFIndex *items) {
+	uint64_t generation = 0;
+	if (pasteboard->cached) {
+		generation = cacheGeneration(pasteboard);
+		pthread_mutex_lock(&gLock);
+		BoardCache *cache = cacheAt(pasteboard, generation);
+		Boolean hit = cache != NULL && cache->hasInfo;
+		if (hit) {
+			*changeCount = cache->changeCount;
+			*items = cache->items;
+		}
+		pthread_mutex_unlock(&gLock);
+		if (hit) return kCFPasteboardSuccess;
+	}
 	xpc_object_t reply = NULL;
-	if (perform(pasteboard, newRequest(CFPB_OP_INFO, pasteboard->name), &reply) != kCFPasteboardSuccess) return 0;
-	CFIndex count = (CFIndex)xpc_dictionary_get_uint64(reply, CFPB_KEY_COUNT);
+	CFPasteboardStatus status = perform(pasteboard, newRequest(CFPB_OP_INFO, pasteboard->name), &reply);
+	if (status != kCFPasteboardSuccess) return status;
+	*changeCount = (CFIndex)xpc_dictionary_get_uint64(reply, CFPB_KEY_COUNT);
+	*items = (CFIndex)xpc_dictionary_get_int64(reply, CFPB_KEY_ITEMS);
 	xpc_release(reply);
-	return count;
+	if (pasteboard->cached) {
+		pthread_mutex_lock(&gLock);
+		BoardCache *cache = cacheAt(pasteboard, generation);
+		if (cache != NULL) {
+			cache->hasInfo = true;
+			cache->changeCount = *changeCount;
+			cache->items = *items;
+		}
+		pthread_mutex_unlock(&gLock);
+	}
+	return kCFPasteboardSuccess;
+}
+
+CFIndex CFPasteboardGetChangeCount(CFPasteboardRef pasteboard) {
+	CFIndex count = 0, items = 0;
+	return getInfo(pasteboard, &count, &items) == kCFPasteboardSuccess ? count : 0;
 }
 
 static CFIndex beginGeneration(CFPasteboardRef pasteboard, Boolean notify, Boolean host) {
 	xpc_object_t reply = NULL;
 	xpc_object_t request = newRequest(CFPB_OP_BEGIN, pasteboard->name);
 	if (host) xpc_dictionary_set_bool(request, CFPB_KEY_HOST, true);
+	cacheChanged(pasteboard->name);
 	if (perform(pasteboard, request, &reply) != kCFPasteboardSuccess) return 0;
 	CFIndex count = (CFIndex)xpc_dictionary_get_uint64(reply, CFPB_KEY_COUNT);
 	xpc_release(reply);
@@ -402,16 +518,24 @@ CFIndex CFPasteboardBeginGeneration(CFPasteboardRef pasteboard) {
 }
 
 CFPasteboardStatus CFPasteboardGetItemCount(CFPasteboardRef pasteboard, CFIndex *count) {
-	xpc_object_t reply = NULL;
-	CFPasteboardStatus status = perform(pasteboard, newRequest(CFPB_OP_INFO, pasteboard->name), &reply);
-	if (status == kCFPasteboardSuccess) {
-		*count = (CFIndex)xpc_dictionary_get_int64(reply, CFPB_KEY_ITEMS);
-		xpc_release(reply);
-	}
-	return status;
+	CFIndex changeCount = 0;
+	return getInfo(pasteboard, &changeCount, count);
 }
 
 CFPasteboardStatus CFPasteboardGetItemAtIndex(CFPasteboardRef pasteboard, CFIndex index, CFPasteboardItemID *item) {
+	uint64_t generation = 0;
+	if (pasteboard->cached && index >= 0) {
+		generation = cacheGeneration(pasteboard);
+		pthread_mutex_lock(&gLock);
+		BoardCache *cache = cacheAt(pasteboard, generation);
+		const void *value = NULL;
+		Boolean hit = cache != NULL && CFDictionaryGetValueIfPresent(cache->itemAt, (const void *)(uintptr_t)(index + 1), &value);
+		pthread_mutex_unlock(&gLock);
+		if (hit) {
+			*item = (CFPasteboardItemID)(uintptr_t)value;
+			return kCFPasteboardSuccess;
+		}
+	}
 	xpc_object_t request = newRequest(CFPB_OP_ITEM_AT, pasteboard->name);
 	xpc_dictionary_set_int64(request, CFPB_KEY_INDEX, index);
 	xpc_object_t reply = NULL;
@@ -419,11 +543,18 @@ CFPasteboardStatus CFPasteboardGetItemAtIndex(CFPasteboardRef pasteboard, CFInde
 	if (status == kCFPasteboardSuccess) {
 		*item = xpc_dictionary_get_uint64(reply, CFPB_KEY_ITEM);
 		xpc_release(reply);
+		if (pasteboard->cached && index >= 0) {
+			pthread_mutex_lock(&gLock);
+			BoardCache *cache = cacheAt(pasteboard, generation);
+			if (cache != NULL) CFDictionarySetValue(cache->itemAt, (const void *)(uintptr_t)(index + 1), (const void *)(uintptr_t)*item);
+			pthread_mutex_unlock(&gLock);
+		}
 	}
 	return status;
 }
 
 CFPasteboardStatus CFPasteboardAddItem(CFPasteboardRef pasteboard, CFPasteboardItemID *item) {
+	cacheChanged(pasteboard->name);
 	xpc_object_t reply = NULL;
 	CFPasteboardStatus status = perform(pasteboard, newRequest(CFPB_OP_ADD_ITEM, pasteboard->name), &reply);
 	if (status == kCFPasteboardSuccess) {
@@ -435,6 +566,17 @@ CFPasteboardStatus CFPasteboardAddItem(CFPasteboardRef pasteboard, CFPasteboardI
 }
 
 CFPasteboardStatus CFPasteboardCopyFlavorsForItem(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFArrayRef *flavors) {
+	uint64_t generation = 0;
+	if (pasteboard->cached) {
+		generation = cacheGeneration(pasteboard);
+		pthread_mutex_lock(&gLock);
+		BoardCache *cache = cacheAt(pasteboard, generation);
+		CFArrayRef kept = cache != NULL ? CFDictionaryGetValue(cache->flavors, (const void *)(uintptr_t)(item + 1)) : NULL;
+		// a copy, as the caller may change or release it
+		if (kept != NULL) *flavors = CFArrayCreateMutableCopy(kCFAllocatorSystemDefault, 0, kept);
+		pthread_mutex_unlock(&gLock);
+		if (kept != NULL) return kCFPasteboardSuccess;
+	}
 	xpc_object_t request = newRequest(CFPB_OP_FLAVORS, pasteboard->name);
 	xpc_dictionary_set_uint64(request, CFPB_KEY_ITEM, item);
 	xpc_object_t reply = NULL;
@@ -452,6 +594,16 @@ CFPasteboardStatus CFPasteboardCopyFlavorsForItem(CFPasteboardRef pasteboard, CF
 		}
 	}
 	xpc_release(reply);
+	if (pasteboard->cached) {
+		pthread_mutex_lock(&gLock);
+		BoardCache *cache = cacheAt(pasteboard, generation);
+		if (cache != NULL) {
+			CFArrayRef kept = CFArrayCreateCopy(kCFAllocatorSystemDefault, types);
+			CFDictionarySetValue(cache->flavors, (const void *)(uintptr_t)(item + 1), kept);
+			CFRelease(kept);
+		}
+		pthread_mutex_unlock(&gLock);
+	}
 	*flavors = types;
 	return kCFPasteboardSuccess;
 }
@@ -531,6 +683,7 @@ CFPasteboardStatus CFPasteboardCopyData(CFPasteboardRef pasteboard, CFPasteboard
 }
 
 static CFPasteboardStatus setFlavor(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, CFDataRef data, CFPasteboardFlavorFlags flags, Boolean promised, Boolean host, uint64_t *changeCount, Boolean *promisesLeft) {
+	cacheChanged(pasteboard->name);
 	xpc_object_t request = newRequest(CFPB_OP_SET, pasteboard->name);
 	if (host) xpc_dictionary_set_bool(request, CFPB_KEY_HOST, true);
 	xpc_dictionary_set_uint64(request, CFPB_KEY_ITEM, item);

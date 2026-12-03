@@ -428,16 +428,28 @@ static void serviceStart(xpc_connection_t listener) {
 				});
 			} else if (message == XPC_ERROR_CONNECTION_INVALID) {
 				// the client is gone (the connection is invalid for good after this)
+				CFIndex n = serviceSubscribers != NULL ? CFDictionaryGetCount(serviceSubscribers) : 0;
+				const void **names = malloc((n ? n : 1) * sizeof(void *));
+				const void **sets = malloc((n ? n : 1) * sizeof(void *));
+				if (names == NULL || sets == NULL) n = 0;
+				else if (n != 0) CFDictionaryGetKeysAndValues(serviceSubscribers, names, sets);
+				// the promises of the boards it owned are dropped, which changes those boards for their readers
+				Boolean *owned = calloc(n ? n : 1, sizeof(Boolean));
+				for (CFIndex i = 0; owned != NULL && i < n; ++i) {
+					CFPBClient owner = NULL;
+					owned[i] = _CFPBStoreGetInfo(serviceStore, names[i], NULL, NULL, &owner) == kCFPasteboardSuccess && owner == peer;
+				}
 				_CFPBStoreClientGone(serviceStore, peer);
-				if (serviceSubscribers != NULL) {
-					CFIndex n = CFDictionaryGetCount(serviceSubscribers);
-					const void **sets = malloc((n ? n : 1) * sizeof(void *));
-					if (sets != NULL) {
-						CFDictionaryGetKeysAndValues(serviceSubscribers, NULL, sets);
-						for (CFIndex i = 0; i < n; ++i) CFSetRemoveValue((CFMutableSetRef)sets[i], peer);
-						free(sets);
+				for (CFIndex i = 0; i < n; ++i) {
+					CFSetRemoveValue((CFMutableSetRef)sets[i], peer);
+					uint64_t count = 0;
+					if (owned != NULL && owned[i] && _CFPBStoreGetInfo(serviceStore, names[i], &count, NULL, NULL) == kCFPasteboardSuccess) {
+						hooks.changed(peer, names[i], count, false);
 					}
 				}
+				free(owned);
+				free(names);
+				free(sets);
 				// libxpc may still touch the connection for a reply it was waiting for (a promise the service asked the
 				// peer to keep) when the connection became invalid, and releasing it at once left the service with a
 				// freed object (it crashed). The connection is given up a little later, by when such replies are done.
