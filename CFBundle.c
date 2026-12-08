@@ -186,12 +186,10 @@ static void _CFBundleAddToTables(CFBundleRef bundle, Boolean alreadyLocked) {
 
     if (!alreadyLocked) pthread_mutex_lock(&CFBundleGlobalDataLock);
     
-    // Add to the _allBundles list
+    // Add to the _allBundles list. It retains its bundles: bundles from the tables are handed out
+    // unretained, and apps keep them after releasing the one CFBundleCreate returned.
     if (!_allBundles) {
-        CFArrayCallBacks nonRetainingArrayCallbacks = kCFTypeArrayCallBacks;
-        nonRetainingArrayCallbacks.retain = NULL;
-        nonRetainingArrayCallbacks.release = NULL;
-        _allBundles = CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &nonRetainingArrayCallbacks);
+        _allBundles = CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeArrayCallBacks);
     }
     CFArrayAppendValue(_allBundles, bundle);
     
