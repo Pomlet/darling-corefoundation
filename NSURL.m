@@ -2379,15 +2379,11 @@ Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
         *error = NULL;
     if (url == NULL)
         return false;
-    CFStringRef path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
-    if (path == NULL)
+    // A relative URL names the resource its base resolves it to, not one relative to the working directory.
+    UInt8 cpath[PATH_MAX];
+    if (!CFURLGetFileSystemRepresentation(url, true, cpath, sizeof(cpath)))
         return false;
-    char cpath[PATH_MAX];
-    Boolean ok = CFStringGetCString(path, cpath, sizeof(cpath), kCFStringEncodingUTF8);
-    CFRelease(path);
-    if (!ok)
-        return false;
-    if (access(cpath, F_OK) == 0)
+    if (access((const char *)cpath, F_OK) == 0)
         return true;
     cocoaReadError(error, errno);
     return false;
