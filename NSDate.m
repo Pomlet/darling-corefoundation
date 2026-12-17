@@ -291,9 +291,14 @@ CF_PRIVATE
     return distantPast;
 }
 
+// -init and -initWithTimeIntervalSinceReferenceDate: are both designated initializers
+// (https://developer.apple.com/documentation/foundation/nsdate), so -init of a subclass instance goes to
+// NSObject: a subclass initializer that calls [super init] does not come back to its own
+// -initWithTimeIntervalSinceReferenceDate:. [[NSDate alloc] init] is the placeholder's -init.
+// Test: tests/NSDateSubclassSuperInit.m.
 - (id)init
 {
-    return [self initWithTimeIntervalSinceReferenceDate:CFAbsoluteTimeGetCurrent()];
+    return [super init];
 }
 
 - (id)initWithTimeIntervalSinceNow:(NSTimeInterval)ti
