@@ -32,6 +32,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 
 #import <objc/runtime.h>
 #import <stdio.h>
+#import <stdlib.h>
 
 #import "NSBlockInvocationInternal.h"
 #import "NSInvocationInternal.h"
@@ -48,6 +49,19 @@ struct objc_sendv_margs {
     uintptr_t a[4];
     uintptr_t stackArgs[];
 };
+
+static void __CFForwardingWithoutMethodSignature(id self, const char *className, SEL _cmd)
+{
+    fprintf(stderr, "*** NSForwarding: warning: object %p of class '%s' does not implement methodSignatureForSelector: -- trouble ahead\n", self, className);
+    if (class_respondsToSelector(object_getClass(self), @selector(doesNotRecognizeSelector:)))
+    {
+        [self doesNotRecognizeSelector: _cmd];
+        return;
+    }
+    fprintf(stderr, "*** NSForwarding: warning: object %p of class '%s' does not implement doesNotRecognizeSelector: -- abort\n", self, className);
+    fprintf(stderr, "Unrecognized selector %c[%s %s]\n", class_isMetaClass(object_getClass(self)) ? '+' : '-', className, sel_getName(_cmd));
+    abort();
+}
 
 // indirectResult is the caller's x8 on arm64 and, on x86_64 and i386, the hidden result pointer when
 // entered through the stret handler (NULL otherwise).
@@ -102,6 +116,19 @@ id ___forwarding___(struct objc_sendv_margs *args, void *returnStorage, void *in
     else
     {
         target = self;
+    }
+
+    // QUIRK: a receiver whose class does not implement methodSignatureForSelector: is reported, with the selector
+    // that was not recognized, and the process stops; sending it methodSignatureForSelector: would be forwarded
+    // again and recurse until the stack overflows. Evidence: the "does not implement methodSignatureForSelector: --
+    // trouble ahead" warning followed by "Unrecognized selector" is widely reported from Apple platforms for Swift
+    // classes that do not inherit from NSObject (tier 4), e.g. https://bugs.swift.org/browse/SR-7882 and
+    // https://stackoverflow.com/questions/42670916
+    // Test: tests/forwarding-without-method-signature.m
+    if (!class_respondsToSelector(class, @selector(methodSignatureForSelector:)))
+    {
+        __CFForwardingWithoutMethodSignature(self, className, _cmd);
+        return target;
     }
 
     NSMethodSignature *signature = [target methodSignatureForSelector:_cmd];
