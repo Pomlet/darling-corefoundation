@@ -51,7 +51,10 @@ static void roundTrip(NSString *linked, NSString *real, NSURLBookmarkCreationOpt
     NSDictionary *values = [NSURL resourceValuesForKeys:@[NSURLNameKey, NSURLPathKey] fromBookmarkData:bookmark];
     expect([values[NSURLNameKey] isEqual:linked.lastPathComponent], [NSString stringWithFormat:@"%@: bookmark name %@", label, values[NSURLNameKey]]);
     NSString *keptPath = values[NSURLPathKey];
-    expect([keptPath isEqual:linked] || [keptPath isEqual:real], [NSString stringWithFormat:@"%@: bookmark path %@", label, keptPath]);
+    // The kept path has its links resolved, as observed on macOS 27.2.1.
+    char resolvedReal[PATH_MAX];
+    NSString *fullyResolved = realpath(real.fileSystemRepresentation, resolvedReal) ? [NSString stringWithUTF8String:resolvedReal] : real;
+    expect([keptPath isEqual:fullyResolved], [NSString stringWithFormat:@"%@: bookmark path %@, expected %@", label, keptPath, fullyResolved]);
 
     Boolean cfStale = true;
     CFErrorRef cfError = NULL;
@@ -70,6 +73,7 @@ static void roundTrip(NSString *linked, NSString *real, NSURLBookmarkCreationOpt
 static void roundTrips(NSString *linked, NSString *real)
 {
     roundTrip(linked, real, 0);
+    // On macOS this needs ScopedBookmarksAgent, which a login session provides (an SSH session gets error 256).
     roundTrip(linked, real, NSURLBookmarkCreationWithSecurityScope);
     roundTrip(linked, real, NSURLBookmarkCreationSuitableForBookmarkFile);
 }

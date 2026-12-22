@@ -2251,12 +2251,8 @@ CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLB
             // QUIRK: the name and the directory flag are stored whether or not they were asked for. Not documented.
             // Evidence: black-box observation on macOS 26.7.3 (x86_64), tier 2: resourceValuesForKeys:fromBookmarkData:
             // returns them for data made with no keys. Test: tests/nsurl-bookmark-data.m, "default values".
-            // QUIRK: the path is stored the same way, so resourceValuesForKeys:fromBookmarkData: can report where an
-            // item was without resolving the data. Not documented. Evidence: inference (tier 5) from the widespread
-            // use of NSURLPathKey with that method to show unresolvable bookmarks. Test:
-            // tests/url-bookmark-symlinked-directory.m, "bookmark path".
             {
-                const CFStringRef defaultKeys[] = { kCFURLNameKey, kCFURLIsDirectoryKey, kCFURLPathKey };
+                const CFStringRef defaultKeys[] = { kCFURLNameKey, kCFURLIsDirectoryKey };
                 CFIndex requested = resourcePropertiesToInclude != NULL ? CFArrayGetCount(resourcePropertiesToInclude) : 0;
                 CFIndex keyCount = requested + sizeof(defaultKeys) / sizeof(defaultKeys[0]);
                 CFMutableDictionaryRef values = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -2279,6 +2275,23 @@ CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLB
                         CFRelease(value);
                     }
                 }
+
+                // QUIRK: the path is stored too, with every symbolic link in it resolved (/tmp/x is kept as
+                // /private/tmp/x), whether or not it was asked for. Not documented. Evidence: black-box observation on
+                // macOS 27.2.1 (arm64), tier 2: resourceValuesForKeys:fromBookmarkData: returns NSURLPathKey that way
+                // for data made with no keys, through /tmp and through a symlinked directory.
+                // Test: tests/url-bookmark-symlinked-directory.m, "bookmark path".
+                char resolvedPath[PATH_MAX];
+                if (realpath((const char *)path, resolvedPath) != NULL)
+                {
+                    CFStringRef resolvedString = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, resolvedPath);
+                    if (resolvedString != NULL)
+                    {
+                        CFDictionarySetValue(values, kCFURLPathKey, resolvedString);
+                        CFRelease(resolvedString);
+                    }
+                }
+
                 CFDictionarySetValue(record, CFURLBookmarkResourceValuesKey, values);
                 CFRelease(values);
             }
