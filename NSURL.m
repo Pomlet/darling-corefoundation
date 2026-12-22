@@ -2251,14 +2251,19 @@ CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLB
             // QUIRK: the name and the directory flag are stored whether or not they were asked for. Not documented.
             // Evidence: black-box observation on macOS 26.7.3 (x86_64), tier 2: resourceValuesForKeys:fromBookmarkData:
             // returns them for data made with no keys. Test: tests/nsurl-bookmark-data.m, "default values".
+            // QUIRK: the path is stored the same way, so resourceValuesForKeys:fromBookmarkData: can report where an
+            // item was without resolving the data. Not documented. Evidence: inference (tier 5) from the widespread
+            // use of NSURLPathKey with that method to show unresolvable bookmarks. Test:
+            // tests/url-bookmark-symlinked-directory.m, "bookmark path".
             {
+                const CFStringRef defaultKeys[] = { kCFURLNameKey, kCFURLIsDirectoryKey, kCFURLPathKey };
                 CFIndex requested = resourcePropertiesToInclude != NULL ? CFArrayGetCount(resourcePropertiesToInclude) : 0;
-                CFIndex keyCount = requested + 2;
+                CFIndex keyCount = requested + sizeof(defaultKeys) / sizeof(defaultKeys[0]);
                 CFMutableDictionaryRef values = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
                 for (CFIndex i = 0; i < keyCount; i++)
                 {
                     CFStringRef key = i < requested ? CFArrayGetValueAtIndex(resourcePropertiesToInclude, i)
-                        : (i == requested ? kCFURLNameKey : kCFURLIsDirectoryKey);
+                        : defaultKeys[i - requested];
                     CFTypeRef value = NULL;
                     if (CFURLCopyResourcePropertyForKey(url, key, &value, NULL) && value != NULL)
                     {
